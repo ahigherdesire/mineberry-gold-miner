@@ -1,4 +1,4 @@
-# DIH Client — Automated Gold Mining System
+# DIH Client :D Automated Gold Mining System
 
 An automated Minecraft gold-mining and pickaxe-maintenance system powered by the DIH Client.
 
