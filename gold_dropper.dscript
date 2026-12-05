@@ -15,11 +15,18 @@
 //   - the inventory is full of raw gold
 // Stops only when the chests can't supply a pickaxe, a water bucket or golden carrots.
 //
-// Run:  .scripts run gold_dropper    Stop: .scripts stop gold_dropper
+// Setup: stand at your /home with the supply chests in reach (see the README), then
+//   .scripts new gold_dropper    paste this file in, save
+//   .scripts run gold_dropper    Stop: .scripts stop gold_dropper
+// It learns where home is from /home when it starts: no coordinates to fill in.
 
-// ---- set these two -------------------------------------------------------
+// ---- settings (the defaults work on Mineberry) ------------------------------
 const OVERWORLD_SLOT = 18;    // slot number of the Overworld button in /rtpmenu
 const BADLANDS_SLOT  = 20;    // slot number of the Badlands button
+const FRIENDS        = [];    // your other accounts / friends (lowercase), e.g. ["alt1", "alt2"]: they never count as "player nearby"
+const WAIT_FOR_MENDER = false; // true if pickaxe_mender.dscript refills the pickaxe chest: wait for it instead of stopping
+const LOBBY_COMMAND  = "/s1"; // after a reconnect at the world spawn, this gets back to the survival server ("" = none)
+const GEM_COMMAND    = "/getgem";   // a daily free emerald, sorted into the emerald chest ("" = none)
 // ---------------------------------------------------------------------------
 
 const HOME_COMMAND   = "/home";
@@ -27,26 +34,23 @@ const ORE            = "gold_ore";
 const LOW_HEALTH     = 14;    // 20 = full health, 2 per heart: go home at 7 hearts, while the /home warm-up is still survivable (a death drops the pickaxe for good: no /back, 1 home)
 const LOW_HUNGER     = 8;     // 20 = full, 2 per drumstick: 8 = 4 drumsticks
 const SAFE_RADIUS    = 48;    // how close a player can get (blocks)
-// our own accounts never count as "player nearby": the alts often land on the same Badlands spot
-const OWN_ACCOUNTS   = ["bananaman591", "abcalculus", "nushkcm", "pixiedust3", "velvetbunnyuwu", "pinescafe", "happilyeverafter"];
 const MIN_DURABILITY = 20;    // a pickaxe with fewer uses left counts as worn out
 const CARROTS        = 64;    // golden carrots to carry out (one stack)
 const GOLD_SLOTS     = 33;    // raw gold carried out, 1 in each slot the gear doesn't use
 const LOW_CARROTS    = 5;     // fewer than this -> go home and refill
-const HOME_X         = -4203; // the /home spot: no mining within HOME_KEEP_OUT blocks of it
-const HOME_Z         = 13561;
 const HOME_KEEP_OUT  = 200;
-const CHEST_RADIUS   = 4;     // the chests above the /home spot (y27 and the bucket chests at y29), all within reach
+const CHEST_RADIUS   = 4;     // the supply chests around the /home spot, all within reach
 const MENU_TIMEOUT   = 100;   // ticks to wait for a menu (100 = 5 seconds)
 const STUCK_SECONDS  = 60;    // no movement and no new gold for this long while mining -> /rtpmenu again from where it is
 const STUCK          = "stuck";
 const FLEE           = "flee";    // a player nearby: teleport to a new spot
 const SLOW_EVERY     = 2000;  // ms between the slow checks while mining (health is checked every pass)
 const WATER_SECONDS  = 60;    // in water this long while mining -> /home and start over
-const GEM_COMMAND    = "/getgem";   // daily emerald: it goes into the emerald chest with the junk
 const GEM_EVERY      = 3600000;     // try at most once an hour (ms); the server refuses it until the next day
 
 // ---- bookkeeping
+let homeX = 0;                // the /home spot, learned at the start: no mining within HOME_KEEP_OUT blocks of it
+let homeZ = 0;
 let lastGem    = 0;           // time() of the last /getgem try (0 = not yet this run)
 let lastHp     = 20;          // health at the last check, to spot hits
 let leftWithPickaxe = false;  // true from gearing up until the next time it is home: a pickaxe missing then was lost on the trip
@@ -91,7 +95,7 @@ function main() {
     baritone("set allowOvershootDiagonalDescend false");
 
     setState("going home: gearing up to start");
-    goHome();
+    learnHome();
     atHome();
     while (true) {
         travelToBadlands();                     // /rtpmenu -> Overworld -> Badlands
@@ -126,7 +130,7 @@ function setState(text) {
     if (text != lastState) { log("state: " + text); lastState = text; }
 }
 
-// every line starts with the alt's name: all the alts write into one shared log file
+// every line starts with the account's name, so several bots' logs can be told apart
 function log(msg) {
     print(playerName() + " | " + msg);
 }
@@ -192,7 +196,7 @@ function goldMining() {
     baritone("mine " + ORE);                    // #mine gold_ore
     // On a minimized client every game call waits for the next frame (10 fps: ~100 ms each), so a pass over
     // every check takes ~3 s - too slow to leave before a mob or a fall kills it and the pickaxe drops for good.
-    // So each pass only reads health; the rest runs every SLOW_EVERY ms. (Creepers don't explode on Mineberry.)
+    // So each pass only reads health; the rest runs every SLOW_EVERY ms.
     let idleSince = 0;                          // time() Baritone went idle (0 = busy)
     let idleAsked = false;
     let stuckSince = time();                    // last time it moved 2+ blocks or picked up gold
@@ -294,21 +298,15 @@ function inWater() {
 function goHome() {
     stopBaritone();                             // stop #mine
     log("/home from " + pos() + " (hp " + floor(health()) + ")");
-    // after a reconnect it stands at the world spawn (the lobby): /home does nothing there, /s1 comes first
-    if (abs(x()) < 64 && abs(z()) < 64) {
-        log("At the world spawn - going to s1 first");
-        command("/s1");
-        waitSeconds(12);
-    }
+    leaveLobby();
     let fx = x(); let fz = z();
     let t0 = time();
     command(HOME_COMMAND);
     let lastSent = time();
     let resends = 0;
-    // Mineberry has no /home warm-up (measured: moved 0.3 s after the command): go on the moment it has moved.
-    // Once in a while the server ignores it (nushkcm sat 8 s under skeleton fire at 08:42, then died): ask again.
-    // a teleport moves it far: knockback or a last step of Baritone moves it a few blocks and must not count (pixiedust3 died that way)
-    while (abs(x() - fx) + abs(z() - fz) < 60 && !(abs(x() - HOME_X) < 6 && abs(z() - HOME_Z) < 6) && time() - t0 < 12000) {
+    // go on the moment it has moved. Once in a while the server ignores /home: ask again.
+    // a teleport moves it far: knockback or a last step of Baritone moves it a few blocks and must not count
+    while (abs(x() - fx) + abs(z() - fz) < 60 && !(abs(x() - homeX) < 6 && abs(z() - homeZ) < 6) && time() - t0 < 12000) {
         if (time() - lastSent > 1200 && resends < 8) {
             resends = resends + 1;
             log("/home did not go through after " + (time() - t0) + " ms - sending it again (" + resends + ")");
@@ -326,13 +324,40 @@ function goHome() {
     log("after /home: at " + pos() + ", " + len(findBlocks("chest", CHEST_RADIUS)) + " chests in reach");
 }
 
+// after a reconnect it can stand at the world spawn (the lobby), where /home does nothing
+function leaveLobby() {
+    if (LOBBY_COMMAND != "" && abs(x()) < 64 && abs(z()) < 64) {
+        log("At the world spawn - sending " + LOBBY_COMMAND + " first");
+        command(LOBBY_COMMAND);
+        waitSeconds(12);
+    }
+}
+
+// the first /home of the run: wherever it lands (with chests in reach) is home from now on
+function learnHome() {
+    stopBaritone();
+    leaveLobby();
+    command(HOME_COMMAND);
+    waitSeconds(3);
+    let tries = 0;
+    while (len(findBlocks("chest", CHEST_RADIUS)) == 0 && tries < 15) {
+        waitSeconds(1);
+        tries = tries + 1;
+    }
+    if (len(findBlocks("chest", CHEST_RADIUS)) == 0) {
+        error("No chest within " + CHEST_RADIUS + " blocks of your /home - set /home next to the supply chests (see the README)");
+    }
+    homeX = x(); homeZ = z();
+    log("Home is at " + pos());
+}
+
 // ---------------------------------------------------------------- at home
 //
 // Every visit home ends with exactly this inventory:
 //   1 pickaxe, 1 water bucket, 1 stack of golden carrots (in the hotbar), and 33 raw gold, 1 in each other slot.
-// To get there it sorts everything else back into the chests above /home, by what each chest holds:
+// To get there it sorts everything else back into the chests around /home, by what each chest holds:
 //   worn pickaxes -> the emerald chest, with the junk (fewer than MIN_DURABILITY uses left)
-//   pickaxes      -> the chest with pickaxes (good spares; it keeps its best one)
+//   pickaxes      -> the chest with pickaxes or a glass pane (good spares; it keeps its best one)
 //   golden carrots-> the chest with golden carrots (then takes one full stack back)
 //   buckets       -> the chest with water buckets (empty ones and spares)
 //   anything else -> the chest with an emerald in it (the emerald stays there)
@@ -362,6 +387,7 @@ function atHome() {
 
 // /getgem gives one emerald a day; restock's junk sort then puts it in the emerald chest
 function claimGem() {
+    if (GEM_COMMAND == "") { return; }
     if (lastGem != 0 && time() - lastGem < GEM_EVERY) { return; }
     lastGem = time();
     let before = count("emerald");
@@ -379,7 +405,7 @@ function restock() {
     while (i < len(chestList)) {
         if (openChest(chestList[i])) {
             let role = chestRole();
-            if (role == "empty" && (chestRoles[i] == "pickaxes" || isPickaxeChest(chestList[i]))) { role = "pickaxes"; }   // emptied by the alts: still the pickaxe chest
+            if (role == "empty" && chestRoles[i] == "pickaxes") { role = "pickaxes"; }   // emptied since the last look: still the pickaxe chest
             chestRoles[i] = role;
             if (role == "junk") { depositJunk(); depositWornPickaxes(); }
             if (role == "pickaxes") { depositSparePickaxes(); }
@@ -394,7 +420,7 @@ function restock() {
 
     // raw gold: into the water stream, 1 left in each of 33 slots. Only after round 1, so the terracotta and
     // other blocks picked up while mining are already in the emerald chest and can't go in the stream with it.
-    // /home right before the drop so the alt faces the stream (opening chests turns it to look up)
+    // /home right before the drop so the bot faces the stream (opening chests turns it to look up)
     if (count("raw_gold") > goldSlots()) {
         closeGui();
         command(HOME_COMMAND);
@@ -466,7 +492,7 @@ function visit(role) {
         }
         i = i + 1;
     }
-    if (!found) { log("No chest with " + role + " found above home"); }
+    if (!found) { log("No chest with " + role + " found at home"); }
 }
 
 function visitDone(role) {
@@ -477,7 +503,7 @@ function visitDone(role) {
     return true;
 }
 
-// the chests above /home, each double chest once (its two halves sit next to each other)
+// the chests around /home, each double chest once (its two halves sit next to each other)
 function findChests() {
     if (len(chestList) > 0) { return; }
     for (let c in findBlocks("chest", CHEST_RADIUS)) {
@@ -485,7 +511,7 @@ function findChests() {
         for (let k in chestList) {
             if (k[1] == c[1] && abs(k[0] - c[0]) + abs(k[2] - c[2]) == 1) { half = true; }
         }
-        if (!half) { push(chestList, c); if (isPickaxeChest(c)) { push(chestRoles, "pickaxes"); } else { push(chestRoles, ""); } }
+        if (!half) { push(chestList, c); push(chestRoles, ""); }
     }
     if (len(chestList) == 0) { error("No chest within " + CHEST_RADIUS + " blocks of home"); }
 }
@@ -508,8 +534,8 @@ function topUpCarrots() {
 }
 
 function checkGear() {
-    // a chest that didn't open (another alt in it, a slow server) looks like an empty one: try again before giving up
-    // Several alts often come home together and queue for the same chest, so keep trying for about 2 minutes.
+    // a chest that didn't open (another bot in it, a slow server) looks like an empty one: try again before giving up
+    // Several bots can come home together and queue for the same chest, so keep trying for about 2 minutes.
     // Not at home (died, or /home didn't go through)? Then the chests aren't in reach: /home again first.
     let tries = 0;
     while (tries < 8 && (pickaxeNeeded() || bucketNeeded() || foodCount() < LOW_CARROTS || hasWornPickaxe() || hasJunk())) {
@@ -538,9 +564,9 @@ function checkGear() {
     if ((hasWornPickaxe() || hasJunk()) && freeSlots() == 0) {
         error("The emerald chest is full: junk or a worn pickaxe can't go in, so there's no slot for golden carrots. Empty the emerald chest.");
     }
-    // only the pickaxe is missing: the mender brings mended ones back, so wait for it as long as it takes
+    // only the pickaxe is missing: with pickaxe_mender.dscript running, wait for it to bring mended ones back
     let waited = 0;
-    while (missing == "pickaxe, ") {
+    while (WAIT_FOR_MENDER && missing == "pickaxe, ") {
         setState("at home (waiting for a mended pickaxe, " + waited + " min)");
         log("The pickaxe chest is empty - waiting for the mender, checking again in 2 minutes");
         waitSeconds(120);
@@ -753,7 +779,7 @@ function refillBucket() {
     if (tried == 0) { log("No refilling water source in reach"); }
     else {
         log("Couldn't fill the bucket from " + pos() + ": none of the " + tried + " pool blocks is in clear view"
-            + " (the wall at x -4204 between /home and the pool is in the way: open -4204,25,13561 or put water buckets in the bucket chest)");
+            + " (clear the line of sight from /home to the pool, or put water buckets in the bucket chest)");
     }
 }
 
@@ -806,7 +832,7 @@ function noteHurt() {
 // the closest player within SAFE_RADIUS that isn't one of our own accounts, or null
 function strangerNearby() {
     for (let name in playersNearby(SAFE_RADIUS)) {
-        if (!contains(OWN_ACCOUNTS, lower(name))) { return name; }
+        if (lower(name) != lower(playerName()) && !contains(FRIENDS, lower(name))) { return name; }
     }
     return null;
 }
@@ -873,7 +899,7 @@ function chestSummary() {
     return out;
 }
 
-// with the carrot chest open (the alt's own food already put back): exactly one stack of food.
+// with the carrot chest open (the bot's own food already put back): exactly one stack of food.
 // The chest holds golden carrots and steak: take the biggest single stack, golden carrots when it's a tie.
 function takeCarrotStack() {
     let items = chestItems();
@@ -950,7 +976,7 @@ function putInHotbar(item) {
 // ---------------------------------------------------------------- teleport
 
 // Never mine near home: Baritone would dig up the base. A teleport that didn't go through (cooldown, a menu
-// click the server missed) leaves the alt standing at /home, so check it really left, and try again if not.
+// click the server missed) leaves the bot standing at /home, so check it really left, and try again if not.
 function travelToBadlands() {
     let tries = 0;
     while (true) {
@@ -968,7 +994,7 @@ function travelToBadlands() {
 }
 
 function nearHome() {
-    return abs(x() - HOME_X) < HOME_KEEP_OUT && abs(z() - HOME_Z) < HOME_KEEP_OUT;
+    return abs(x() - homeX) < HOME_KEEP_OUT && abs(z() - homeZ) < HOME_KEEP_OUT;
 }
 
 function rtpToBadlands() {
@@ -1010,6 +1036,3 @@ function onStop() {
     stopBaritone();
     log("script stopping at " + pos() + " - carrying: " + invSummary());
 }
-
-// The pickaxe chest is the double chest at -4204/-4203, 27, 13562. Empty, nothing else marks it, so its place does.
-function isPickaxeChest(c) { return c[1] == 27 && c[2] == 13562 && (c[0] == -4204 || c[0] == -4203); }

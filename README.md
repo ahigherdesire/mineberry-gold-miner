@@ -20,13 +20,14 @@ Multiple gold miners can operate alongside a dedicated pickaxe mender to create 
 4. Run the following command:
 
    ```text
-   .scripts add gold_dropper
+   .scripts new gold_dropper
    ```
 
 5. Copy and paste the contents of `gold_dropper.dscript` into the newly created script.
 6. Prepare your mining headquarters using the instructions below.
 7. Set your `/home` at the designated gold collection point.
-8. Run the script.
+8. Optional: edit the settings block at the top of the script (your other accounts in `FRIENDS`, `WAIT_FOR_MENDER = true` if you run the pickaxe mender).
+9. Run the script with `.scripts run gold_dropper`. It learns where home is from `/home` when it starts: no coordinates to set.
 
 ### Source Code & Documentation
 
