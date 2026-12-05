@@ -43,20 +43,17 @@ let chestList = [];
 let chestRoles = [];
 let lastGem = 0;
 let mended = 0;
-let junkMoved = 0;
 
 function main() {
     goHome();
     emptyInventory();                           // leftovers from mining (raw gold, bucket, a good pickaxe) back in their chests
     if (!hasSword()) {
-        dashboard("state", "waiting for a sword");
         print("No sword yet - waiting for one to be dropped (pick it up by standing still)");
         while (!hasSword()) { waitSeconds(2); }
         print("Got a sword: " + swordName());
     }
     while (true) {
         if (!hasSword()) {
-            dashboard("state", "waiting for a sword");
             print("No sword (worn out or lost) - waiting for one to be dropped (pick it up by standing still)");
             goHome();
             while (!hasSword()) { waitSeconds(2); }
@@ -65,7 +62,6 @@ function main() {
         goHome();
         atHome();
         if (wornCount() == 0) {
-            dashboard("state", "at home (no worn pickaxes - checking again in 5 min)");
             print("No worn pickaxes to mend - checking again in 5 minutes");
             waitSeconds(300);
             continue;
@@ -124,7 +120,6 @@ function depositGems() {
 
 function atHome() {
     claimGem();
-    dashboard("state", "at home (putting away mended pickaxes)");
     findChests();
     closeGui();
     if (slotItem(OFFHAND) != null) { fromOffhand(); }
@@ -149,7 +144,6 @@ function atHome() {
     // the emerald chest's junk -> the community chests at /warp mine
     let trips = 0;
     while (trips < JUNK_TRIPS) {
-        dashboard("state", "at home (taking junk from the emerald chest)");
         if (!visitJunkChest("take")) { break; }
         if (!hasJunk()) { break; }
         if (!dumpJunk()) { break; }
@@ -158,7 +152,6 @@ function atHome() {
     if (hasJunk()) { visitJunkChest("return"); }   // community chests full: it goes back where it was
 
     // 4 worn pickaxes for the next round
-    dashboard("state", "at home (taking worn pickaxes)");
     visitJunkChest("worn");
     eatUntilFull();
     print("Carrying " + wornCount() + " worn pickaxes, " + count("golden_carrot") + " golden carrots");
@@ -167,7 +160,6 @@ function atHome() {
 // Everything except the sword, golden carrots and worn pickaxes goes back into the chests at home:
 // raw gold -> gold chest, buckets -> bucket chest, good pickaxes -> pickaxe chest, the rest -> emerald chest.
 function emptyInventory() {
-    dashboard("state", "at home (emptying the inventory)");
     findChests();
     closeGui();
     if (slotItem(OFFHAND) != null) { fromOffhand(); }
@@ -297,7 +289,6 @@ function takeWorn() {
 // /warp mine, junk into the community chests there (the next one in the cluster when one is full), /home.
 // Returns false when the chests there can't take it all.
 function dumpJunk() {
-    dashboard("state", "taking junk to the community chests");
     command(MINE_WARP);
     waitSeconds(6);
     let chests = nearChests(MINE_RADIUS);       // the cluster is 5-8 blocks from the landing: walk up to each one
@@ -317,11 +308,7 @@ function dumpJunk() {
     baritone("set allowBreak true");
     baritone("set allowPlace true");
     let ok = !hasJunk();
-    if (ok) { junkMoved = junkMoved + 1; dashboard("junk trips", junkMoved); }
-    else {
-        print("The community chests are full - bringing the rest back");
-        dashboard("reason", "community chests at /warp mine are full");
-    }
+    if (!ok) { print("The community chests are full - bringing the rest back"); }
     goHome();
     return ok;
 }
@@ -352,7 +339,6 @@ function depositJunk() {
 // ---------------------------------------------------------------- at the farm
 
 function farm() {
-    dashboard("state", "going to the blaze farm");
     command(FARM_WARP);
     waitSeconds(6);
     baritone("set allowBreak false");           // never dig or build inside the farm on the way to the spot
@@ -368,7 +354,6 @@ function farm() {
     selectSword();
     lookAt(LOOK_X, LOOK_Y, LOOK_Z);
     auraOn();
-    dashboard("state", "mending at the blaze farm");
     while (true) {
         if (food() <= 14 || health() < LOW_HEALTH) {
             auraOff();
@@ -382,7 +367,6 @@ function farm() {
         if (slotItem(OFFHAND) == null || slotDurability(OFFHAND) >= slotMaxDurability(OFFHAND)) {
             if (slotItem(OFFHAND) != null) {
                 mended = mended + 1;
-                dashboard("mended", mended);
                 print("Mended " + slotItem(OFFHAND) + " (" + mended + " so far) - taking it home now, the miners may be waiting");
                 fromOffhand();
                 auraOff();
@@ -395,7 +379,6 @@ function farm() {
             selectSword();
             lookAt(LOOK_X, LOOK_Y, LOOK_Z);
         }
-        dashboard("offhand", str(slotDurability(OFFHAND)) + "/" + str(slotMaxDurability(OFFHAND)) + ", " + wornCount() + " left");
         if (!atSpot(2)) {
             print("Pushed off the kill spot - going back");
             auraOff();
