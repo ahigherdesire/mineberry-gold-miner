@@ -1,6 +1,7 @@
 # DIH Client :D Automated Gold Mining System
 
 An automated Minecraft gold-mining and pickaxe-maintenance system powered by the DIH Client.
+> Try to exchange money to items to avoid money accumulating and causing suspicion.
 
 The system consists of two specialised scripts:
 
@@ -364,7 +365,7 @@ Gambling is not a reliable wealth-management strategy.
 
 > [!CAUTION]
 > Automated mining may violate server rules and result in permanent account bans, inventory confiscation or currency removal.
-
+> The server owners are dumb and probably wont find it 
 - Read the server's rules before using these scripts.
 - Only operate bots where automation is permitted.
 - Do not assume that automated reconnection guarantees continuous operation.
