@@ -1,4 +1,4 @@
-// gold_dropper.dscript  (private build: reports to the alt dashboard at http://localhost:8777)
+// gold_dropper.dscript
 // Fully autonomous gold mining from the chests above /home.
 //
 // Every home visit (and at the start) it sorts the whole inventory back into the chests, drops the
@@ -46,24 +46,17 @@ const WATER_SECONDS  = 60;    // in water this long while mining -> /home and st
 const GEM_COMMAND    = "/getgem";   // daily emerald: it goes into the emerald chest with the junk
 const GEM_EVERY      = 3600000;     // try at most once an hour (ms); the server refuses it until the next day
 
-// ---- dashboard bookkeeping
-let goldStored = 0;           // raw gold mined and already dropped at home this session
-let goldBase   = 0;           // raw gold carried right after the last gear-up (not mined)
-let holdAtHome = false;       // the dashboard's "Go home" button: stay home until "Mine" is pressed
+// ---- bookkeeping
 let lastGem    = 0;           // time() of the last /getgem try (0 = not yet this run)
 let lastHp     = 20;          // health at the last check, to spot hits
 let leftWithPickaxe = false;  // true from gearing up until the next time it is home: a pickaxe missing then was lost on the trip
-let lostPickaxes = 0;
 let lastSeenPos = "?";         // where the miner was at the last slow check, to say where it died
 let lastSeenAt = 0;
 let lastWhy = "nothing logged";   // what the last hit looked like
-let deaths     = 0;           // deaths this run (shown on the dashboard; the watcher on the PC counts them too)
 let lastHurtAt = 0;           // time() of the last "Hurt:" line (at most one every 2 s)
 
 function main() {
     setState("starting");
-    goldBase = count("raw_gold");
-    reportGold();
 
     if (OVERWORLD_SLOT < 0 || BADLANDS_SLOT < 0) {
         error("Set OVERWORLD_SLOT and BADLANDS_SLOT at the top of the script first");
@@ -101,7 +94,6 @@ function main() {
     goHome();
     atHome();
     while (true) {
-        waitForMineButton();                    // only if "Go home" was pressed on the dashboard
         travelToBadlands();                     // /rtpmenu -> Overworld -> Badlands
         let reason = goldMining();
         let flees = 0;
@@ -127,11 +119,10 @@ function main() {
     }
 }
 
-// ---------------------------------------------------------------- dashboard
+// ---------------------------------------------------------------- logging
 
 let lastState = "";
 function setState(text) {
-    dashboard("state", text);
     if (text != lastState) { log("state: " + text); lastState = text; }
 }
 
@@ -189,30 +180,6 @@ function noteGear(where) {
     }
 }
 
-// gold mined this session = what was dropped + what was picked up since the last gear-up
-function reportGold() {
-    dashboard("gold", goldStored + max(0, count("raw_gold") - goldBase));
-}
-
-// The dashboard's buttons. "home" = go home after this check and wait, "mine" = carry on.
-function checkCommands() {
-    let c = dashboardCommand();
-    if (c == "home") { holdAtHome = true; }
-    if (c == "mine") { holdAtHome = false; }
-}
-
-function waitForMineButton() {
-    checkCommands();
-    if (!holdAtHome) { return; }
-    setState("at home (waiting for Mine)");
-    log("Waiting at home - press Mine on the dashboard to go back");
-    while (holdAtHome) {
-        wait(10);
-        checkCommands();
-    }
-    log("Mine pressed - heading back");
-}
-
 // ---------------------------------------------------------------- mining
 
 // Mines until something sends it home, then returns why.
@@ -266,9 +233,6 @@ function goldMining() {
         if (time() - lastSlow >= SLOW_EVERY) {
             lastSlow = time();
             lastSeenPos = pos(); lastSeenAt = time();
-            reportGold();
-            checkCommands();
-            if (holdAtHome) { return "sent home from the dashboard"; }
             if (nearHome()) { stopBaritone(); return STUCK; }
             let stranger = strangerNearby();
             if (stranger != null) { stopBaritone(); log("Player " + stranger + " nearby - teleporting away"); return FLEE; }
@@ -382,23 +346,17 @@ let chestRoles = [];          // what each of them holds, filled in on the first
 function atHome() {
     log("home at " + pos() + " - carrying: " + invSummary());
     if (leftWithPickaxe && pickaxeCount(1) == 0) {
-        lostPickaxes = lostPickaxes + 1;
-        dashboard("lost pickaxes", "" + lostPickaxes);
         log("LOST PICKAXE on the trip (came home without it) at " + x() + ", " + y() + ", " + z() + " - " + hurtReport(8));
     }
     leftWithPickaxe = false;
     setState("at home (sorting inventory)");
     closeGui();
     claimGem();                                 // before restock: the emerald is sorted into the emerald chest
-    goldStored = goldStored + max(0, count("raw_gold") - goldBase);
     restock();
-    goldBase = count("raw_gold");               // the 33 it carries out are not mined gold
-    reportGold();
 
     setState("at home (healing)");
     eatUntilFull();
     if (foodCount() < CARROTS) { topUpCarrots(); }
-    goldBase = count("raw_gold");
     checkGear();
 }
 
@@ -578,7 +536,6 @@ function checkGear() {
         else { missing = missing + "food (golden carrots or steak), "; }
     }
     if ((hasWornPickaxe() || hasJunk()) && freeSlots() == 0) {
-        dashboard("reason", "the emerald chest is full - empty it so worn pickaxes and junk fit");
         error("The emerald chest is full: junk or a worn pickaxe can't go in, so there's no slot for golden carrots. Empty the emerald chest.");
     }
     // only the pickaxe is missing: the mender brings mended ones back, so wait for it as long as it takes
@@ -593,14 +550,12 @@ function checkGear() {
         if (!pickaxeNeeded()) { missing = ""; }
     }
     if (missing != "") {
-        dashboard("reason", "chests at home are out of: " + missing);
         error("Can't gear up - the chests at home are out of: " + missing);
     }
     equipPickaxe(MIN_DURABILITY);
     leftWithPickaxe = true;
     log("leaving with: " + invSummary());
     gearSeen = gearKey();
-    dashboard("pickaxes", heldDurability() + " uses carried");
     log("Geared up: pickaxe " + heldDurability() + " uses, " + foodCount() + " " + foodItem() + ", water bucket, "
         + count("raw_gold") + " raw gold in " + goldSlots() + " slots");
     if (count("raw_gold") < GOLD_SLOTS) { log("Warning: only " + count("raw_gold") + " raw gold - the gold chest is empty"); }
@@ -830,8 +785,6 @@ function isPoolSource(b) {
 // dead: wait for the respawn, then main() goes /home and gears up again (the pickaxe and gold are lost)
 function died() {
     stopBaritone();
-    deaths = deaths + 1;
-    dashboard("deaths", "" + deaths);
     setState("died - waiting to respawn");
     let t = 0;
     while (t < 60 && (!inWorld() || health() <= 0)) { waitSeconds(1); t = t + 1; }
@@ -1005,7 +958,6 @@ function travelToBadlands() {
         if (!nearHome()) { return; }
         tries = tries + 1;
         if (tries >= 5) {
-            dashboard("reason", "the Badlands teleport didn't work 5 times in a row");
             error("Still at home after 5 Badlands teleports - not mining here");
         }
         log("The teleport didn't happen (still at home) - trying again in 30s");
